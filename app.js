@@ -265,7 +265,7 @@ async function playSeq(ids, {rate = 1, onLine} = {}){
 /* =========================================================
    BETA · DEVICE · OUTBOX (feedback and anonymous progress, sent when there is signal)
    ========================================================= */
-const APP_VERSION = "1.0.4";
+const APP_VERSION = "1.1";
 const PREVIEW_KEY = "eob-preview", DEVICE_KEY = "eob-device", OUTBOX_KEY = "eob-outbox", INSTALL_ASKED_KEY = "eob-install-asked";
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -518,11 +518,14 @@ function viewBuy(){
         <li>Renews every year. Cancel any time in Profile · Se renueva cada año, cancelás cuando quieras</li>
       </ul>
     </section>
+    ${PESOS() ? `<button class="pcard pesos-card" id="bPesos"><span class="pcard-ico">$</span><span><b>¿Estás en Argentina? Pagá en pesos</b><small>${(session.user || {}).pesosPending ? "Tu transferencia está por confirmarse" : `Transferencia por Mercado Pago · $ ${ars(PESOS().price)} · 50% para cadetes y pilotines con código`}</small></span>${I.chev}</button>` : ""}
     <label class="consent"><input type="checkbox" id="bOk"><span>I want the access to start now, and I understand that because of this I lose my right of withdrawal and the payment is not refundable. The subscription renews every year until I cancel it. ·
       <i>Quiero que el acceso empiece ahora y entiendo que por eso pierdo el derecho de desistimiento y no hay reembolso. La suscripción se renueva cada año hasta que la cancele.</i></span></label>
     <p class="note">Payment by Paddle, our reseller. <a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/refunds" target="_blank" rel="noopener">Refunds</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · <a href="/impressum" target="_blank" rel="noopener">Impressum</a></p>
-    <p class="sub err" id="bErr" hidden></p></div>`;
+    <p class="sub err" id="bErr" hidden></p>
+</div>`;
   setBar(`<button class="cta" id="go" disabled>Continue to payment</button>`);
+  if ($("#bPesos")) $("#bPesos").onclick = () => { navPush({v: "pesos"}); viewPesos(); };
   $("#bBack").onclick = navBack;
   $("#bOk").onchange = () => { $("#go").disabled = !$("#bOk").checked; };
   $("#go").onclick = async () => {
@@ -537,6 +540,86 @@ function viewBuy(){
         settings: {displayMode: "overlay", locale: "es", theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light", allowLogout: false}});
     } catch (e) { err.textContent = "The payment page didn't open. Try again in a moment."; err.hidden = false; }
     $("#go").disabled = !$("#bOk").checked;
+  };
+  window.scrollTo(0, 0);
+}
+/* ---------- pay in pesos: transfer to the Mercado Pago alias, then the author confirms it in /admin ---------- */
+const PESOS = () => COURSE.pesos || null;
+const ars = n => Number(n).toLocaleString("es-AR");
+function viewPesos(){
+  stopAll(); clearBar(); clearTabs();
+  if (hasFull()) { goHome(); return; }
+  const P = PESOS(); if (!P) { navBack(); return; }
+  let amount = P.price, code = "";
+  if ((session.user || {}).pesosPending) {
+    app.innerHTML = `<div class="home fb-view"><button class="back-link" id="pBack">${I.back} Volver</button><span class="mono kicker">Pago en pesos</span>
+      <h2 class="prompt">Tu transferencia está por confirmarse</h2>
+      <p>Cuando confirmemos que llegó, el curso completo se abre solo en tu cuenta. Normalmente tarda menos de 24 horas.</p>
+      <p class="note">¿Pasó más de un día? Escribinos a <a href="mailto:info@chartroomlab.com">info@chartroomlab.com</a> con el mail de tu cuenta.</p></div>`;
+    $("#pBack").onclick = navBack; return;
+  }
+  app.innerHTML = `<div class="home fb-view buyview pesos">
+    <button class="back-link" id="pBack">${I.back} Volver</button>
+    <span class="mono kicker">Pago en pesos · solo desde Argentina</span>
+    <h2 class="prompt" style="font-size:30px">Transferencia por Mercado Pago</h2>
+    <p class="sub" style="margin-top:-8px">Un año de curso completo: Módulos 2 a 7, tests, examen final y certificado. No se renueva solo.</p>
+    <section class="panel">
+      <label class="lbl" for="pCode">¿Sos cadete o pilotín? Poné tu código (50% de descuento)</label>
+      <div class="code-row"><input class="field" id="pCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CADETE-XXXX"><button class="chip-btn" id="pApply">Aplicar</button></div>
+      <p class="sub" id="pCodeMsg" aria-live="polite"></p>
+      <p class="note">Si no tenés código, pedilo por mensaje directo en Instagram: <b>@englishonboard.es</b></p>
+    </section>
+    <section class="panel">
+      <span class="mono kicker">1 · Transferí</span>
+      <p class="price-big" id="pAmount">$ ${ars(amount)}</p>
+      <div class="alias-row"><span>Alias</span><b id="pAlias">${esc(P.alias)}</b><button class="chip-btn" id="pCopy">Copiar</button></div>
+      <p class="note">Desde Mercado Pago o desde cualquier banco de Argentina. Transferí el monto exacto.</p>
+    </section>
+    <section class="panel">
+      <span class="mono kicker">2 · Avisanos</span>
+      <label class="lbl" for="pPayer">Nombre del titular de la cuenta desde la que transferiste</label>
+      <input class="field" id="pPayer" autocomplete="name" maxlength="80" placeholder="Ej.: Juan Pérez">
+      <label class="lbl" for="pOp">Número de operación (opcional)</label>
+      <input class="field" id="pOp" inputmode="numeric" autocomplete="off" maxlength="40">
+    </section>
+    <label class="consent"><input type="checkbox" id="pOk"><span>Quiero que el acceso empiece apenas se confirme la transferencia y entiendo que por eso no hay reembolso. El acceso dura un año.</span></label>
+    <p class="sub err" id="pErr" hidden></p></div>`;
+  setBar(`<button class="cta" id="go" disabled>Ya transferí</button>`);
+  const ready = () => { $("#go").disabled = !($("#pOk").checked && $("#pPayer").value.trim()); };
+  $("#pOk").onchange = ready; $("#pPayer").oninput = ready;
+  $("#pBack").onclick = navBack;
+  $("#pCopy").onclick = () => { try { navigator.clipboard.writeText(P.alias); $("#pCopy").textContent = "Copiado"; } catch (e) {} };
+  $("#pApply").onclick = async () => {
+    const msg = $("#pCodeMsg"), v = $("#pCode").value.trim();
+    if (!v) return;
+    $("#pApply").disabled = true; msg.textContent = "…";
+    try {
+      const j = await api("/api/pesos/code", {token: session.token, code: v});
+      code = j.code; amount = j.amount;
+      $("#pAmount").innerHTML = `$ ${ars(amount)} <span class="sub" style="text-decoration:line-through">$ ${ars(P.price)}</span>`;
+      msg.textContent = "Código aplicado: 50% de descuento."; msg.className = "sub ok";
+    } catch (e) {
+      code = ""; amount = P.price; $("#pAmount").textContent = `$ ${ars(amount)}`; msg.className = "sub err";
+      msg.textContent = e.code === "used" ? "Ese código ya se usó." : e.code === "unknown" ? "Ese código no existe. Revisalo." : "No se pudo comprobar. Probá de nuevo.";
+    }
+    $("#pApply").disabled = false;
+  };
+  $("#go").onclick = async () => {
+    const err = $("#pErr"); err.hidden = true;
+    if (!navigator.onLine) { err.textContent = "Necesitás conexión para avisarnos."; err.hidden = false; return; }
+    $("#go").disabled = true;
+    try {
+      await api("/api/pesos/claim", {token: session.token, code, payer: $("#pPayer").value, op: $("#pOp").value});
+      setSession({...session, user: {...session.user, pesosPending: true}});
+      clearBar();
+      app.innerHTML = `<div class="home fb-view"><span class="mono kicker">Pago en pesos</span><h2 class="prompt">¡Gracias!</h2>
+        <p>Recibimos tu aviso. Cuando confirmemos la transferencia, el curso completo se abre solo en tu cuenta (normalmente en menos de 24 horas).</p>
+        <button class="cta" id="pHome">Volver al curso</button></div>`;
+      $("#pHome").onclick = goHome;
+    } catch (e) {
+      err.textContent = e.code === "used" ? "Ese código ya se usó. Sacalo o pedí otro." : e.code === "signed out" ? "Tu sesión se cerró. Entrá de nuevo." : "No se pudo enviar. Probá de nuevo en un momento.";
+      err.hidden = false; ready();
+    }
   };
   window.scrollTo(0, 0);
 }
@@ -757,6 +840,7 @@ function showState(st){
   if (st.v === "welcome") { viewWelcome(); return; }
   if (st.v === "cert") { viewCert(); return; }
   if (st.v === "buy") { viewBuy(); return; }
+  if (st.v === "pesos") { viewPesos(); return; }
   if (st.v === "signin") { if (signedIn()) { goHome(); return; } viewSignIn(st.n || 0); return; }
   if (st.v === "certform") { viewCertForm(); return; }
   if (TAB_VIEWS[st.v]) { TAB_VIEWS[st.v](); return; }

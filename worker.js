@@ -24,7 +24,7 @@ export default {
       if (url.pathname === "/api/progress" && req.method === "POST") return progress(req, env);
       if (url.pathname === "/api/ping") return ping(req, env);
       if (url.pathname === "/api/cert" && req.method === "POST") return certSave(req, env);
-      if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/api/me")) return accounts(req, url, env);
+      if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/api/me") || url.pathname.startsWith("/api/pesos/")) return accounts(req, url, env);
       if (url.pathname === "/api/paddle" && req.method === "POST") return paddleHook(req, env);
       if (url.pathname === "/verify" || url.pathname === "/verify/") return verify(url, env);
       if (url.pathname === "/api/admin" && req.method === "POST") return adminData(req, env);
@@ -202,6 +202,8 @@ async function accounts(req, url, env) {
     await env.DATA.put(`a:${uid}`, s);
     return withCookie(json({ok: true, user: publicUser(acct, env), progress: acct.progress}), tok);
   }
+  if (p === "/api/pesos/code") return pesosCode(b, env, url);
+  if (p === "/api/pesos/claim") return pesosClaim(b, env, url, acct, uid);
   if (p === "/api/auth/logout") { await env.DATA.delete(`s:${tok}`); ACCESS.delete(tok); return withCookie(json({ok: true}), null); }
   if (p === "/api/me/delete") {
     await Promise.all([env.DATA.delete(`a:${uid}`), env.DATA.delete(`e:${acct.email}`), env.DATA.delete(`s:${tok}`)]);
@@ -210,7 +212,7 @@ async function accounts(req, url, env) {
   }
   return json({error: "not found"}, 404);
 }
-const publicUser = (a, env) => ({email: a.email, name: a.name || "", paid: !!a.paid, google: !!a.google,
+const publicUser = (a, env) => ({email: a.email, pesosPending: !!(a.pesos && !a.paid && !manualOk(a)), name: a.name || "", paid: !!a.paid, google: !!a.google,
   sub: a.sub ? {status: a.sub.status, ends: a.sub.ends, cancelAt: a.sub.cancelAt, cancelUrl: a.sub.cancelUrl, updateUrl: a.sub.updateUrl} : null,
   accessUntil: !a.paid && manualOk(a) ? (a.accessUntil || null) : null,
   access: !!(a.paid || manualOk(a) || String((env && env.AUTHOR_EMAILS) || "").toLowerCase().split(/[\s,]+/).includes(a.email))});
@@ -430,8 +432,62 @@ async function ping(req, env) {
 }
 
 /* ---------- admin ---------- */
+/* ---------- pesos: transfer to the Mercado Pago alias, with an optional one-use code for cadets and pilotines ----------
+   k:<CODE>  {code, note, created, used: {uid, email, at} | null}
+   pp:<id>   {id, uid, email, amount, code, payer, op, at, status: pending | confirmed | rejected, done}
+   The author checks the transfer in Mercado Pago and confirms it in /admin: that gives one year of access. */
+let PESOS = null, PESOS_AT = 0;
+async function pesosConf(env, url) {
+  if (!PESOS || Date.now() - PESOS_AT > 300e3) {
+    try { PESOS = (await (await env.ASSETS.fetch(new Request(url.origin + "/course.json"))).json()).pesos; PESOS_AT = Date.now(); } catch (e) {}
+  }
+  return PESOS || {price: 60000, discount: 50, alias: "english.on.board"};
+}
+const normCode = c => clip(c, 30).toUpperCase().replace(/[^A-Z0-9-]/g, "");
+async function pesosCode(b, env, url) {
+  const code = normCode(b.code), k = code && await kvJSON(env, `k:${code}`), p = await pesosConf(env, url);
+  if (!k) return json({error: "unknown"}, 404);
+  if (k.used) return json({error: "used"}, 409);
+  return json({ok: true, code, amount: Math.round(p.price * (100 - p.discount) / 100)});
+}
+async function pesosClaim(b, env, url, acct, uid) {
+  const p = await pesosConf(env, url), code = normCode(b.code), payer = clip(b.payer, 80), op = clip(b.op, 40);
+  if (!payer) return json({error: "payer"}, 400);
+  let amount = p.price;
+  if (code) {
+    const k = await kvJSON(env, `k:${code}`);
+    if (!k) return json({error: "unknown"}, 404);
+    if (k.used && k.used.uid !== uid) return json({error: "used"}, 409);
+    k.used = {uid, email: acct.email, at: new Date().toISOString()};
+    await env.DATA.put(`k:${code}`, JSON.stringify(k));
+    amount = Math.round(p.price * (100 - p.discount) / 100);
+  }
+  const id = new Date().toISOString().slice(0, 10) + "-" + crypto.randomUUID().slice(0, 8);
+  const r = {id, uid, email: acct.email, amount, code: code || "", payer, op, at: new Date().toISOString(), status: "pending"};
+  await env.DATA.put(`pp:${id}`, JSON.stringify(r));
+  acct.pesos = {id, at: r.at}; await env.DATA.put(`a:${uid}`, JSON.stringify(acct));
+  if (env.EMAIL && env.FEEDBACK_TO) {
+    const text = [`Nuevo pago en pesos por confirmar`, ``, `Monto: $ ${amount.toLocaleString("es-AR")}`, `Código: ${code || "sin código (precio completo)"}`,
+      `Titular de la cuenta que transfirió: ${payer}`, `Nº de operación: ${op || "—"}`, `Cuenta en la app: ${acct.email}`, ``,
+      `Revisá en Mercado Pago que la transferencia entró y confirmala en https://english.chartroomlab.com/admin`].join("\r\n");
+    try { await sendText(env, `English on Board · pago en pesos $ ${amount.toLocaleString("es-AR")} · ${acct.email}`, text, acct.email); } catch (e) {}
+  }
+  return json({ok: true, id, amount});
+}
+function sendText(env, subject, text, replyTo) {
+  const enc = s => "=?UTF-8?B?" + b64(s) + "?=";
+  const raw = [`From: ${enc("English on Board")} <${FROM}>`, `To: <${env.FEEDBACK_TO}>`, `Subject: ${enc(subject)}`,
+    `Message-ID: <${crypto.randomUUID()}@chartroomlab.com>`, `Date: ${new Date().toUTCString()}`,
+    ...(replyTo ? [`Reply-To: <${replyTo.replace(/[<>\r\n]/g, "")}>`] : []),
+    "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "",
+    b64(text).replace(/.{1,76}/g, "$&\r\n")].join("\r\n");
+  return env.EMAIL.send(new EmailMessage(FROM, env.FEEDBACK_TO, raw));
+}
+const CODE_ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const newCode = () => "CADETE-" + Array.from(crypto.getRandomValues(new Uint8Array(4)), x => CODE_ABC[x % CODE_ABC.length]).join("");
+
 async function adminData(req, env) {
-  let b; try { b = await body(req, 500); } catch (e) { return json({error: "bad request"}, 400); }
+  let b; try { b = await body(req, 2000); } catch (e) { return json({error: "bad request"}, 400); }
   const pin = String(b.pin || "");
   const ok0 = env.ADMIN_PIN && pin.length === String(env.ADMIN_PIN).length && timingSafe(pin, String(env.ADMIN_PIN));
   const ok = ok0;
@@ -448,6 +504,31 @@ async function adminData(req, env) {
     await env.DATA.put(`a:${uid}`, JSON.stringify(a)); ACCESS.clear();
     return json({ok: true, access: manualOk(a), accessUntil: a.accessUntil || null});
   }
+  if (b.action === "code_new" && env.DATA) {
+    let code; do { code = newCode(); } while (await env.DATA.get(`k:${code}`));
+    const k = {code, note: clip(b.note, 120), created: new Date().toISOString(), used: null};
+    await env.DATA.put(`k:${code}`, JSON.stringify(k));
+    return json({ok: true, code: k});
+  }
+  if (b.action === "code_del" && env.DATA) { await env.DATA.delete(`k:${normCode(b.code)}`); return json({ok: true}); }
+  if ((b.action === "pesos_ok" || b.action === "pesos_no") && env.DATA) {
+    const id = clip(b.id, 40), r = await kvJSON(env, `pp:${id}`);
+    if (!r) return json({error: "not found"}, 404);
+    if (b.action === "pesos_ok") {
+      const a = await kvJSON(env, `a:${r.uid}`);
+      if (!a) return json({error: "no account"}, 404);
+      const base = manualOk(a) && a.accessUntil ? Date.parse(a.accessUntil) : Date.now();
+      a.access = true; a.accessUntil = new Date(base + 365 * 864e5).toISOString(); delete a.pesos;
+      await env.DATA.put(`a:${r.uid}`, JSON.stringify(a)); ACCESS.clear();
+      r.status = "confirmed";
+    } else {
+      r.status = "rejected";
+      const a = await kvJSON(env, `a:${r.uid}`); if (a && a.pesos) { delete a.pesos; await env.DATA.put(`a:${r.uid}`, JSON.stringify(a)); }
+      if (r.code) { const k = await kvJSON(env, `k:${r.code}`); if (k && k.used && k.used.uid === r.uid) { k.used = null; await env.DATA.put(`k:${r.code}`, JSON.stringify(k)); } }
+    }
+    r.done = new Date().toISOString(); await env.DATA.put(`pp:${id}`, JSON.stringify(r));
+    return json({ok: true, pay: r});
+  }
   if (!env.DATA) return json({ok: true, configured: {data: false, email: !!(env.EMAIL && env.FEEDBACK_TO)}, feedback: [], devices: [], usage: []});
   const all = async prefix => {
     const out = []; let cursor;
@@ -458,14 +539,15 @@ async function adminData(req, env) {
     } while (cursor && out.length < 5000);
     return out;
   };
-  const [feedback, devices, usage, certs, accts] = await Promise.all([all("f:"), all("d:"), all("u:"), all("c:"), all("a:")]);
+  const [feedback, devices, usage, certs, accts, codes, pays] = await Promise.all([all("f:"), all("d:"), all("u:"), all("c:"), all("a:"), all("k:"), all("pp:")]);
+  codes.sort((a, b) => b.created.localeCompare(a.created)); pays.sort((a, b) => b.at.localeCompare(a.at));
   const accounts = {total: accts.length, google: accts.filter(a => a.google).length, paid: accts.filter(a => a.paid).length,
     list: accts.map(a => ({email: a.email, created: a.created, updated: a.updated, google: !!a.google, paid: !!a.paid, access: manualOk(a), accessUntil: a.accessUntil || null, given: !!a.access,
       lessons: Object.keys(a.progress || {}).filter(k => /^l\d+$/.test(k) && ((a.progress[k].done || []).length >= 6)).length}))
       .sort((x, y) => String(y.updated).localeCompare(String(x.updated)))};
   feedback.sort((a, b) => b.at.localeCompare(a.at));
   certs.sort((a, b) => b.at.localeCompare(a.at));
-  return json({ok: true, configured: {data: true, email: !!(env.EMAIL && env.FEEDBACK_TO)}, feedback, devices, usage, certs, accounts});
+  return json({ok: true, configured: {data: true, email: !!(env.EMAIL && env.FEEDBACK_TO)}, feedback, devices, usage, certs, accounts, codes, pays});
 }
 function timingSafe(a, b) { let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
 
@@ -501,6 +583,20 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-acc]
   const r=await fetch("/api/admin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:$("#pin").value,action:"access",email:b.dataset.acc,value:b.dataset.v==="1"})});
   if(!r.ok){b.disabled=false;alert("No se pudo");return}
   const j=await r.json(),a=DATA.accounts.list.find(x=>x.email===b.dataset.acc);a.access=j.access;a.given=j.access;a.accessUntil=j.accessUntil;draw()});
+const api=o=>fetch("/api/admin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(Object.assign({pin:$("#pin").value},o))});
+document.addEventListener("click",async e=>{
+  const p=e.target.closest("[data-pay]"),n=e.target.closest("#codeNew"),c=e.target.closest("[data-copy]"),d=e.target.closest("[data-cdel]");
+  if(c){navigator.clipboard&&navigator.clipboard.writeText(c.dataset.copy);c.textContent="Copiado";return}
+  if(p){p.disabled=true;const r=await api({action:p.dataset.a,id:p.dataset.pay});if(!r.ok){p.disabled=false;p.textContent="No se pudo";return}
+    const j=await r.json(),x=DATA.pays.find(y=>y.id===j.pay.id);Object.assign(x,j.pay);
+    if(j.pay.status==="confirmed"){const a=DATA.accounts.list.find(y=>y.email===j.pay.email);if(a){a.access=true;a.given=true}}
+    if(j.pay.status==="rejected"&&j.pay.code){const k=DATA.codes.find(y=>y.code===j.pay.code);if(k)k.used=null}
+    draw();return}
+  if(n){n.disabled=true;const r=await api({action:"code_new",note:$("#codeNote").value});if(!r.ok){n.disabled=false;return}
+    const j=await r.json();DATA.codes=[j.code].concat(DATA.codes||[]);draw();$("#codeOut").innerHTML="Nuevo: <b>"+esc(j.code.code)+"</b>";
+    navigator.clipboard&&navigator.clipboard.writeText(j.code.code).then(()=>{$("#codeOut").innerHTML+=" (copiado)"},()=>{});return}
+  if(d){d.disabled=true;await api({action:"code_del",code:d.dataset.cdel});DATA.codes=DATA.codes.filter(y=>y.code!==d.dataset.cdel);draw()}
+});
 const APPS={eob:"English on Board",blacklog:"BlackLog",certwatch:"CertWatch",onboarding:"Onboarding"};let TAB="eob";
 const dia=t=>new Date(t).toLocaleDateString("es-AR",{day:"numeric",month:"short",year:"numeric"});
 function accCell(a){const e=esc(a.email),bt=(v,t)=>'<button data-acc="'+e+'" data-v="'+v+'">'+t+'</button>';
@@ -539,7 +635,7 @@ function drawEOB(){
   let h=warn.map(w=>'<div class="card warn">'+w+'</div>').join("");
   h+='<div class="stats"><div><b>'+devices.length+'</b>personas (celulares)</div><div><b>'+N(d=>new Date(d.last)>week)+'</b>activas esta semana</div><div><b>'+N(d=>d.installed)+'</b>instalaron la app</div><div><b>'+feedback.length+'</b>comentarios'+(avg.length?' · '+(avg.reduce((a,b)=>a+b,0)/avg.length).toFixed(1)+'★':'')+'</div></div>';
   h+='<h2>¿Hasta dónde llegan?</h2><table><tr><th>Lección</th><th>Empezaron</th><th>Terminaron</th><th></th></tr>';
-  const MODS=[[1,5],[6,9],[10,13],[14,17],[18,21],[22,25],[26,28]];
+  const MODS=[[1,5],[6,9],[10,13],[14,17],[18,21],[22,25],[26,29]];
   MODS.forEach(([a,b],i)=>{
     for(let n=a;n<=b;n++){const s=N(d=>(d.lessons||{})[n]>0),t=N(d=>(d.lessons||{})[n]>=6);
       h+='<tr><td>Lesson '+n+'</td><td>'+s+'</td><td>'+t+'</td><td><div class="bar"><i style="width:'+(devices.length?Math.round(t/devices.length*100):0)+'%"></i></div></td></tr>'}
@@ -549,6 +645,14 @@ function drawEOB(){
   const AC=DATA.accounts||{total:0,google:0,paid:0};
   h+='<h2>Cuentas</h2><p>'+AC.total+' cuentas · '+AC.google+' con Google · '+AC.paid+' pagaron</p>';
   if((AC.list||[]).length)h+='<table><tr><th>Mail</th><th>Lecciones</th><th>Último uso</th><th>Curso completo</th></tr>'+AC.list.map(a=>'<tr><td>'+esc(a.email)+(a.google?' <span class="mu">· Google</span>':'')+'</td><td class="n">'+a.lessons+'</td><td>'+fecha(a.updated)+'</td><td>'+accCell(a)+'</td></tr>').join("")+'</table>';
+  const P=DATA.pays||[],pend=P.filter(p=>p.status==="pending"),money=n=>"$ "+Number(n).toLocaleString("es-AR");
+  h+='<h2>Pagos en pesos'+(pend.length?' · <span style="color:var(--ac)">'+pend.length+' por confirmar</span>':'')+'</h2>';
+  h+=pend.length?pend.map(p=>'<div class="card"><b>'+money(p.amount)+'</b> · '+esc(p.email)+'<br><span class="mu">Transfirió: '+esc(p.payer)+(p.op?' · Op. '+esc(p.op):'')+' · '+(p.code?'código '+esc(p.code):'precio completo')+' · '+new Date(p.at).toLocaleString("es-AR")+'</span><br><button data-pay="'+esc(p.id)+'" data-a="pesos_ok">Confirmar (1 año)</button> <button class="sec" data-pay="'+esc(p.id)+'" data-a="pesos_no">Rechazar</button></div>').join(""):'<p class="mu">Nada por confirmar.</p>';
+  const done=P.filter(p=>p.status!=="pending");
+  if(done.length)h+='<table><tr><th>Fecha</th><th>Cuenta</th><th>Monto</th><th>Código</th><th>Estado</th></tr>'+done.map(p=>'<tr><td>'+fecha(p.at)+'</td><td>'+esc(p.email)+'</td><td class="n">'+money(p.amount)+'</td><td>'+esc(p.code||"—")+'</td><td>'+(p.status==="confirmed"?"Confirmado":"Rechazado")+'</td></tr>').join("")+'</table>';
+  const K=DATA.codes||[];
+  h+='<h2>Códigos de cadetes y pilotines (50%)</h2><div class="card"><input id="codeNote" placeholder="Para quién: nombre, escuela, Instagram" style="width:100%;margin-bottom:8px"><button id="codeNew">Crear código</button> <span id="codeOut"></span></div>';
+  if(K.length)h+='<table><tr><th>Código</th><th>Para</th><th>Estado</th><th></th></tr>'+K.map(k=>'<tr><td><b>'+esc(k.code)+'</b></td><td>'+esc(k.note||"—")+'</td><td>'+(k.used?'Usado por '+esc(k.used.email)+' · '+fecha(k.used.at):'Sin usar')+'</td><td>'+(k.used?'':'<button class="sec" data-copy="'+esc(k.code)+'">Copiar</button> <button class="sec" data-cdel="'+esc(k.code)+'">Borrar</button>')+'</td></tr>').join("")+'</table>';
   const C=DATA.certs||[];
   h+='<h2>Certificados ('+C.length+')</h2>'+(C.length?'<table><tr><th>Nombre</th><th>Código</th><th>Nota</th><th>Fecha</th></tr>'+C.map(c=>'<tr><td>'+esc(c.name)+'</td><td><a style="color:var(--ac)" href="/verify?c='+esc(c.code)+'" target="_blank">'+esc(c.code)+'</a></td><td class="n">'+c.pct+'%</td><td>'+esc(c.date)+'</td></tr>').join("")+'</table>':'<p class="mu">Todavía nadie terminó el curso.</p>');
   const dev={};devices.forEach(d=>dev[d.device||"?"]=(dev[d.device||"?"]||0)+1);
