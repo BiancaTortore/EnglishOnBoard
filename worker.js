@@ -17,6 +17,8 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), {status, heade
 const clip = (v, n) => String(v ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, n).trim();
 
 export default {
+  /* once a day (wrangler.jsonc "triggers"): remind the learners whose one-year access (pesos, given by hand) ends soon */
+  async scheduled(event, env, ctx) { ctx.waitUntil(remindExpiring(env)); },
   async fetch(req, env) {
     const url = new URL(req.url);
     try {
@@ -486,6 +488,46 @@ function sendText(env, subject, text, replyTo) {
 const CODE_ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const newCode = () => "CADETE-" + Array.from(crypto.getRandomValues(new Uint8Array(4)), x => CODE_ABC[x % CODE_ABC.length]).join("");
 
+/* ---------- reminders before a one-year access ends (30 days and 3 days before) ---------- */
+async function remindExpiring(env) {
+  if (!env.DATA || !env.RESEND_KEY) return;
+  const sent = [];
+  let cursor;
+  do {
+    const r = await env.DATA.list({prefix: "a:", cursor});
+    for (const k of r.keys) {
+      const a = await kvJSON(env, k.name);
+      if (!a || a.paid || !manualOk(a) || !a.accessUntil) continue;
+      const days = (Date.parse(a.accessUntil) - Date.now()) / 864e5;
+      const stage = days <= 3 ? 3 : days <= 30 ? 30 : 0;
+      if (!stage || (a.reminded || {})[stage] === a.accessUntil) continue;
+      const end = new Date(a.accessUntil).toLocaleDateString("es-AR", {day: "numeric", month: "long", year: "numeric"});
+      const html = `<div style="font-family:system-ui,sans-serif;font-size:16px;line-height:1.5;color:#0D1F2D;max-width:520px">
+        <p style="font:600 12px/1 monospace;letter-spacing:.08em;color:#D9480F">ENGLISH ON BOARD</p>
+        <p>¡Hola!</p>
+        <p>Tu acceso al curso completo de English on Board vence el <b>${end}</b>${stage === 3 ? " (en pocos días)" : ""}.</p>
+        <p>Si querés seguir un año más, entrá a la app, tocá <b>Unlock the full course</b> y elegí cómo pagar: con tarjeta o en pesos por transferencia.</p>
+        <p><a href="https://english.chartroomlab.com/" style="display:inline-block;background:#D9480F;color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:10px">Abrir English on Board</a></p>
+        <p style="color:#566874">Tu avance, tu cuenta y tu certificado quedan guardados aunque no renueves. ¿Dudas? Respondé este mail.</p></div>`;
+      try {
+        const r2 = await fetch("https://api.resend.com/emails", {method: "POST",
+          headers: {"authorization": `Bearer ${env.RESEND_KEY}`, "content-type": "application/json"},
+          body: JSON.stringify({from: env.MAIL_FROM, to: [a.email], reply_to: "info@chartroomlab.com",
+            subject: `Tu acceso a English on Board vence el ${end}`, html,
+            text: `Tu acceso al curso completo de English on Board vence el ${end}. Para seguir un año más, entrá a https://english.chartroomlab.com/ y tocá "Unlock the full course".`})});
+        if (!r2.ok) continue;
+      } catch (e) { continue; }
+      a.reminded = {...(a.reminded || {}), [stage]: a.accessUntil};
+      await env.DATA.put(k.name, JSON.stringify(a));
+      sent.push(`${a.email} · vence el ${end} (aviso de ${stage} días)`);
+    }
+    cursor = r.list_complete ? null : r.cursor;
+  } while (cursor);
+  if (sent.length && env.EMAIL && env.FEEDBACK_TO) {
+    try { await sendText(env, `English on Board · ${sent.length} aviso(s) de vencimiento enviados`, ["Hoy se avisó por mail que se termina el acceso de un año a:", "", ...sent].join("\r\n")); } catch (e) {}
+  }
+}
+
 async function adminData(req, env) {
   let b; try { b = await body(req, 2000); } catch (e) { return json({error: "bad request"}, 400); }
   const pin = String(b.pin || "");
@@ -503,6 +545,19 @@ async function adminData(req, env) {
     } else { a.access = false; a.accessUntil = null; }
     await env.DATA.put(`a:${uid}`, JSON.stringify(a)); ACCESS.clear();
     return json({ok: true, access: manualOk(a), accessUntil: a.accessUntil || null});
+  }
+  if (b.action === "backup" && env.DATA) {
+    /* everything that can't be rebuilt: accounts and progress, certificates, codes, payments in pesos, comments (no sessions) */
+    const items = {};
+    for (const prefix of ["a:", "e:", "c:", "k:", "pp:", "f:"]) {
+      let cursor;
+      do {
+        const r = await env.DATA.list({prefix, cursor});
+        for (const k of r.keys) items[k.name] = await env.DATA.get(k.name);
+        cursor = r.list_complete ? null : r.cursor;
+      } while (cursor);
+    }
+    return json({ok: true, app: "English on Board", at: new Date().toISOString(), count: Object.keys(items).length, items});
   }
   if (b.action === "code_new" && env.DATA) {
     let code; do { code = newCode(); } while (await env.DATA.get(`k:${code}`));
@@ -595,6 +650,10 @@ document.addEventListener("click",async e=>{
   if(n){n.disabled=true;const r=await api({action:"code_new",note:$("#codeNote").value});if(!r.ok){n.disabled=false;return}
     const j=await r.json();DATA.codes=[j.code].concat(DATA.codes||[]);draw();$("#codeOut").innerHTML="Nuevo: <b>"+esc(j.code.code)+"</b>";
     navigator.clipboard&&navigator.clipboard.writeText(j.code.code).then(()=>{$("#codeOut").innerHTML+=" (copiado)"},()=>{});return}
+  if(e.target.closest("#bkp")){const b=e.target.closest("#bkp");b.disabled=true;b.textContent="Preparando…";
+    const r=await api({action:"backup"});if(!r.ok){b.disabled=false;b.textContent="No se pudo";return}
+    const j=await r.json(),a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:"application/json"}));
+    a.download="english-on-board-copia-"+j.at.slice(0,10)+".json";a.click();b.disabled=false;b.textContent="Descargar copia ("+j.count+" datos)";return}
   if(d){d.disabled=true;await api({action:"code_del",code:d.dataset.cdel});DATA.codes=DATA.codes.filter(y=>y.code!==d.dataset.cdel);draw()}
 });
 const APPS={eob:"English on Board",blacklog:"BlackLog",certwatch:"CertWatch",onboarding:"Onboarding"};let TAB="eob";
@@ -643,6 +702,7 @@ function drawEOB(){
     h+='<tr><td><b>Test Módulo '+(i+1)+'</b></td><td>'+tt.length+'</td><td>'+tt.filter(d=>d.tests[k].passed).length+' aprobaron</td><td></td></tr>'});
   const tf=devices.filter(d=>d.tests&&d.tests.final);h+='<tr><td><b>Examen final</b></td><td>'+tf.length+'</td><td>'+tf.filter(d=>d.tests.final.passed).length+' aprobaron</td><td></td></tr></table>';
   const AC=DATA.accounts||{total:0,google:0,paid:0};
+  h+='<div class="card"><b>Copia de seguridad</b><br><span class="mu">Cuentas, avance, certificados, códigos, pagos en pesos y comentarios. Bajala una vez por semana y guardala en tu compu o en Drive.</span><br><button id="bkp">Descargar copia</button></div>';
   h+='<h2>Cuentas</h2><p>'+AC.total+' cuentas · '+AC.google+' con Google · '+AC.paid+' pagaron</p>';
   if((AC.list||[]).length)h+='<table><tr><th>Mail</th><th>Lecciones</th><th>Último uso</th><th>Curso completo</th></tr>'+AC.list.map(a=>'<tr><td>'+esc(a.email)+(a.google?' <span class="mu">· Google</span>':'')+'</td><td class="n">'+a.lessons+'</td><td>'+fecha(a.updated)+'</td><td>'+accCell(a)+'</td></tr>').join("")+'</table>';
   const P=DATA.pays||[],pend=P.filter(p=>p.status==="pending"),money=n=>"$ "+Number(n).toLocaleString("es-AR");

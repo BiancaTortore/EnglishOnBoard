@@ -19,6 +19,8 @@
     "AUTHOR_EMAILS": "biantortore@gmail.com",
     "GOOGLE_CLIENT_ID": "964654618857-mpmm8oq9jot1cpijrgcjetqo0e4don6p.apps.googleusercontent.com"
   },
+  // once a day at 09:17 UTC: e-mail the learners whose one-year access ends in 30 or 3 days
+  "triggers": { "crons": ["17 9 * * *"] },
   "send_email": [
     { "name": "EMAIL" }
   ],
