@@ -265,7 +265,7 @@ async function playSeq(ids, {rate = 1, onLine} = {}){
 /* =========================================================
    BETA · DEVICE · OUTBOX (feedback and anonymous progress, sent when there is signal)
    ========================================================= */
-const APP_VERSION = "1.0.2";
+const APP_VERSION = "1.0.3";
 const PREVIEW_KEY = "eob-preview", DEVICE_KEY = "eob-device", OUTBOX_KEY = "eob-outbox", INSTALL_ASKED_KEY = "eob-install-asked";
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -848,7 +848,7 @@ function viewCert(){
         <h1 class="cert-name">${esc(c.name)}</h1>
         <p class="cert-body">has completed <b>English on Board</b>, Maritime English for deck officers: ${allLessons().length} lessons in ${COURSE.modules.length} modules, from Houston to Marseille, and passed the final test with <b>${c.pct}%</b>.</p>
         <div class="cert-foot">
-          <div class="cert-col"><span class="cert-sign">Bianca Tortore</span><span class="cert-cap">Course author<br>Deck officer</span></div>
+          <div class="cert-col"><span class="cert-sign"><img src="img/signature.png" alt="Signature of Bianca Tortore"></span><span class="cert-cap"><b class="cert-who">Bianca Tortore</b><br>Course author<br>Deck officer</span></div>
           ${certSeal()}
           <div class="cert-col"><span class="cert-date">${esc(when)}</span><span class="cert-cap">Date of issue</span></div>
         </div>
