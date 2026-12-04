@@ -265,7 +265,7 @@ async function playSeq(ids, {rate = 1, onLine} = {}){
 /* =========================================================
    BETA · DEVICE · OUTBOX (feedback and anonymous progress, sent when there is signal)
    ========================================================= */
-const APP_VERSION = "1.0";
+const APP_VERSION = "1.0.1";
 const PREVIEW_KEY = "eob-preview", DEVICE_KEY = "eob-device", OUTBOX_KEY = "eob-outbox", INSTALL_ASKED_KEY = "eob-install-asked";
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -1739,7 +1739,7 @@ const RENDER = {
   type(sc, st, retry){
     st.innerHTML = `${retry}<span class="mono kicker">${sc.audio ? "Dictation" : "Write"}</span>${sc.audio ? playerHTML("") : ""}
       <h2 class="prompt">${esc(sc.q)}</h2>
-      <input class="field" id="tf" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your answer">
+      <input class="field" id="tf" name="eob-answer-${Date.now()}" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" data-gramm="false" aria-label="Your answer">
       ${sc.audio && !canSpeak ? `<p class="note">No voices on this device. The word is: ${esc(clip(sc.audio).text)}</p>` : ""}`;
     let run = null; if (sc.audio) run = wirePlayer(rate => playClip(sc.audio, {rate}));
     checkBtn(() => sc.accept.some(a => norm(a) === norm($("#tf").value)), {answer: sc.accept[0], why: sc.why});
