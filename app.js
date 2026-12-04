@@ -265,7 +265,7 @@ async function playSeq(ids, {rate = 1, onLine} = {}){
 /* =========================================================
    BETA · DEVICE · OUTBOX (feedback and anonymous progress, sent when there is signal)
    ========================================================= */
-const APP_VERSION = "1.0.3";
+const APP_VERSION = "1.0.4";
 const PREVIEW_KEY = "eob-preview", DEVICE_KEY = "eob-device", OUTBOX_KEY = "eob-outbox", INSTALL_ASKED_KEY = "eob-install-asked";
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -437,7 +437,7 @@ function accountCardHTML(){
   const day = t => t ? new Date(t).toLocaleDateString("en-GB", {day: "numeric", month: "long", year: "numeric"}) : "";
   const cancelled = !!(sb && sb.cancelAt);
   const plan = !u.access ? "Module 1 is open. Modules 2–7 come with the full course."
-    : !sb ? "All modules open"
+    : !sb ? (u.accessUntil ? `Open until ${day(u.accessUntil)}` : "All modules open")
     : sb.status === "past_due" ? "The last payment didn't go through: update your card."
     : cancelled ? `Cancelled · open until ${day(sb.cancelAt)}`
     : `Renews on ${day(sb.ends)}`;

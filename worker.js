@@ -145,13 +145,15 @@ async function isFree(n, url, env) {
   return FREE.has(n);
 }
 const ACCESS = new Map();   /* token → {ok, until}: one KV read per minute, not one per audio clip */
+/* access given by hand in /admin (transfer payments, testers): it can have an end date */
+const manualOk = a => !!(a && a.access && (!a.accessUntil || Date.parse(a.accessUntil) > Date.now()));
 async function hasAccess(tok, env) {
   if (!tok || !env.DATA) return false;
   const c = ACCESS.get(tok);
   if (c && c.until > Date.now()) return c.ok;
   const uid = await env.DATA.get(`s:${tok}`), a = uid && await kvJSON(env, `a:${uid}`);
   const authors = String(env.AUTHOR_EMAILS || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
-  const ok = !!(a && (a.paid || a.access || authors.includes(a.email)));
+  const ok = !!(a && (a.paid || manualOk(a) || authors.includes(a.email)));
   ACCESS.set(tok, {ok, until: Date.now() + 60e3});
   if (ACCESS.size > 5000) ACCESS.clear();
   return ok;
@@ -210,7 +212,8 @@ async function accounts(req, url, env) {
 }
 const publicUser = (a, env) => ({email: a.email, name: a.name || "", paid: !!a.paid, google: !!a.google,
   sub: a.sub ? {status: a.sub.status, ends: a.sub.ends, cancelAt: a.sub.cancelAt, cancelUrl: a.sub.cancelUrl, updateUrl: a.sub.updateUrl} : null,
-  access: !!(a.paid || a.access || String((env && env.AUTHOR_EMAILS) || "").toLowerCase().split(/[\s,]+/).includes(a.email))});
+  accessUntil: !a.paid && manualOk(a) ? (a.accessUntil || null) : null,
+  access: !!(a.paid || manualOk(a) || String((env && env.AUTHOR_EMAILS) || "").toLowerCase().split(/[\s,]+/).includes(a.email))});
 
 async function authCode(b, env) {
   const email = clip(b.email, 254).toLowerCase();
@@ -437,8 +440,13 @@ async function adminData(req, env) {
   if (b.action === "access" && env.DATA) {
     const email = clip(b.email, 254).toLowerCase(), uid = await env.DATA.get(`e:${email}`), a = uid && await kvJSON(env, `a:${uid}`);
     if (!a) return json({error: "no account"}, 404);
-    a.access = !!b.value; await env.DATA.put(`a:${uid}`, JSON.stringify(a)); ACCESS.clear();
-    return json({ok: true});
+    if (b.value) {
+      /* one year from today, or one more year after the current end date if it is still open */
+      const base = manualOk(a) && a.accessUntil ? Date.parse(a.accessUntil) : Date.now();
+      a.access = true; a.accessUntil = b.forever ? null : new Date(base + 365 * 864e5).toISOString();
+    } else { a.access = false; a.accessUntil = null; }
+    await env.DATA.put(`a:${uid}`, JSON.stringify(a)); ACCESS.clear();
+    return json({ok: true, access: manualOk(a), accessUntil: a.accessUntil || null});
   }
   if (!env.DATA) return json({ok: true, configured: {data: false, email: !!(env.EMAIL && env.FEEDBACK_TO)}, feedback: [], devices: [], usage: []});
   const all = async prefix => {
@@ -452,7 +460,7 @@ async function adminData(req, env) {
   };
   const [feedback, devices, usage, certs, accts] = await Promise.all([all("f:"), all("d:"), all("u:"), all("c:"), all("a:")]);
   const accounts = {total: accts.length, google: accts.filter(a => a.google).length, paid: accts.filter(a => a.paid).length,
-    list: accts.map(a => ({email: a.email, created: a.created, updated: a.updated, google: !!a.google, paid: !!a.paid, access: !!a.access,
+    list: accts.map(a => ({email: a.email, created: a.created, updated: a.updated, google: !!a.google, paid: !!a.paid, access: manualOk(a), accessUntil: a.accessUntil || null, given: !!a.access,
       lessons: Object.keys(a.progress || {}).filter(k => /^l\d+$/.test(k) && ((a.progress[k].done || []).length >= 6)).length}))
       .sort((x, y) => String(y.updated).localeCompare(String(x.updated)))};
   feedback.sort((a, b) => b.at.localeCompare(a.at));
@@ -492,8 +500,13 @@ $("#f").onsubmit=async e=>{e.preventDefault();$("#msg").textContent="…";
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-acc]");if(!b)return;b.disabled=true;
   const r=await fetch("/api/admin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:$("#pin").value,action:"access",email:b.dataset.acc,value:b.dataset.v==="1"})});
   if(!r.ok){b.disabled=false;alert("No se pudo");return}
-  const a=DATA.accounts.list.find(x=>x.email===b.dataset.acc);a.access=b.dataset.v==="1";draw()});
+  const j=await r.json(),a=DATA.accounts.list.find(x=>x.email===b.dataset.acc);a.access=j.access;a.given=j.access;a.accessUntil=j.accessUntil;draw()});
 const APPS={eob:"English on Board",blacklog:"BlackLog",certwatch:"CertWatch",onboarding:"Onboarding"};let TAB="eob";
+const dia=t=>new Date(t).toLocaleDateString("es-AR",{day:"numeric",month:"short",year:"numeric"});
+function accCell(a){const e=esc(a.email),bt=(v,t)=>'<button data-acc="'+e+'" data-v="'+v+'">'+t+'</button>';
+  if(a.paid)return 'Pagó (Paddle)';
+  if(a.access)return (a.accessUntil?'Hasta '+dia(a.accessUntil):'Sin vencimiento')+'<br>'+bt(1,'+1 año')+' '+bt(0,'Quitar');
+  return (a.given&&a.accessUntil?'<span class="mu">Venció '+dia(a.accessUntil)+'</span><br>':'')+bt(1,'Dar 1 año')}
 function draw(){
   $("#out").innerHTML='<nav class="tabs">'+Object.entries(APPS).map(([k,v])=>'<button class="'+(k===TAB?"on":"")+'" data-tab="'+k+'">'+v+'</button>').join("")+'</nav><div id="pane"></div>';
   document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;draw()});
@@ -535,7 +548,7 @@ function drawEOB(){
   const tf=devices.filter(d=>d.tests&&d.tests.final);h+='<tr><td><b>Examen final</b></td><td>'+tf.length+'</td><td>'+tf.filter(d=>d.tests.final.passed).length+' aprobaron</td><td></td></tr></table>';
   const AC=DATA.accounts||{total:0,google:0,paid:0};
   h+='<h2>Cuentas</h2><p>'+AC.total+' cuentas · '+AC.google+' con Google · '+AC.paid+' pagaron</p>';
-  if((AC.list||[]).length)h+='<table><tr><th>Mail</th><th>Lecciones</th><th>Último uso</th><th>Curso completo</th></tr>'+AC.list.map(a=>'<tr><td>'+esc(a.email)+(a.google?' <span class="mu">· Google</span>':'')+'</td><td class="n">'+a.lessons+'</td><td>'+fecha(a.updated)+'</td><td>'+(a.paid?'Pagó':'<button data-acc="'+esc(a.email)+'" data-v="'+(a.access?0:1)+'">'+(a.access?'Quitar acceso':'Dar acceso')+'</button>')+'</td></tr>').join("")+'</table>';
+  if((AC.list||[]).length)h+='<table><tr><th>Mail</th><th>Lecciones</th><th>Último uso</th><th>Curso completo</th></tr>'+AC.list.map(a=>'<tr><td>'+esc(a.email)+(a.google?' <span class="mu">· Google</span>':'')+'</td><td class="n">'+a.lessons+'</td><td>'+fecha(a.updated)+'</td><td>'+accCell(a)+'</td></tr>').join("")+'</table>';
   const C=DATA.certs||[];
   h+='<h2>Certificados ('+C.length+')</h2>'+(C.length?'<table><tr><th>Nombre</th><th>Código</th><th>Nota</th><th>Fecha</th></tr>'+C.map(c=>'<tr><td>'+esc(c.name)+'</td><td><a style="color:var(--ac)" href="/verify?c='+esc(c.code)+'" target="_blank">'+esc(c.code)+'</a></td><td class="n">'+c.pct+'%</td><td>'+esc(c.date)+'</td></tr>').join("")+'</table>':'<p class="mu">Todavía nadie terminó el curso.</p>');
   const dev={};devices.forEach(d=>dev[d.device||"?"]=(dev[d.device||"?"]||0)+1);
