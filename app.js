@@ -265,7 +265,7 @@ async function playSeq(ids, {rate = 1, onLine} = {}){
 /* =========================================================
    BETA · DEVICE · OUTBOX (feedback and anonymous progress, sent when there is signal)
    ========================================================= */
-const APP_VERSION = "1.0.1";
+const APP_VERSION = "1.0.2";
 const PREVIEW_KEY = "eob-preview", DEVICE_KEY = "eob-device", OUTBOX_KEY = "eob-outbox", INSTALL_ASKED_KEY = "eob-install-asked";
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -1241,7 +1241,7 @@ function viewFeedback(){
    Both are built from the graded screens of the lessons, plus word questions.
    ========================================================= */
 const TEST_N = 15, TEST_PASS = 80, QUICK_N = 8;
-const FINAL = {listen: 14, choice: 5, type: 5, read: 6, complete: 10, oral: 4};   /* 40 graded + 4 speaking (not graded) */
+const FINAL = {listen: 14, choice: 5, type: 5, read: 6, complete: 10};   /* 40 graded */
 /* one round-robin over the modules for the whole test (it carries on from one section to the next),
    so the 40 questions fall 5 or 6 per module; inside a module the lessons take turns, in random order */
 function finalPicker(){
@@ -1307,10 +1307,7 @@ async function startDrill(kind, modN){
         ...pick(p.read, FINAL.read),
         ...pick(p.complete, FINAL.complete)
       ];
-      const oral = finalPicker()(p.oral, FINAL.oral).map(x => ({...x, oral: true}));
-      if (oral.length) items.push({type: "intro", ln: last, skip: true, kicker: "Final test · speaking", title: "Four answers out loud",
-        body: "This part is not graded: your result is already counted. Answer like on board, and see how clear you are.",
-        es: "Esta parte no cuenta para la nota. Podés saltearla."}, ...oral);
+      /* no speaking part: the check by speech recognition does not work well on every phone */
     } else if (kind === "test") {
       ns = COURSE.modules.find(m => m.n === modN).lessons.filter(l => l.ready).map(l => l.n);
       const p = await screenPools(ns);
