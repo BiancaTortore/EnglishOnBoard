@@ -265,11 +265,12 @@ async function playSeq(ids, {rate = 1, onLine} = {}){
 /* =========================================================
    BETA · DEVICE · OUTBOX (feedback and anonymous progress, sent when there is signal)
    ========================================================= */
-const APP_VERSION = "1.1";
+const APP_VERSION = "1.1.1";
 const PREVIEW_KEY = "eob-preview", DEVICE_KEY = "eob-device", OUTBOX_KEY = "eob-outbox", INSTALL_ASKED_KEY = "eob-install-asked";
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-const PREVIEW = lsGet(PREVIEW_KEY) === "1";
+const PREVIEW = false;   /* the old "tap the version 5 times" preview is gone; the author sees everything through AUTHOR_EMAILS */
+try { localStorage.removeItem(PREVIEW_KEY); } catch (e) {}
 function deviceId(){ let id = lsGet(DEVICE_KEY); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now().toString(36)); lsSet(DEVICE_KEY, id); } return id; }
 const UA = navigator.userAgent || "";
 const isIOS = /iphone|ipad|ipod/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
@@ -1270,7 +1271,6 @@ function viewProfile(){
     else if (r.audio) el.textContent = `Lessons ${ready[0]}–${ready[ready.length - 1]} are saved on this phone, with the recorded voices (${r.audio} clips). They work without signal.`;
     else el.textContent = navigator.onLine ? "Downloading now. Open this page again in a minute." : "Connect once to download the lessons for offline use.";
   });
-  let taps = 0; $("#ver").onclick = () => { if (++taps >= 5) { lsSet(PREVIEW_KEY, PREVIEW ? "0" : "1"); location.reload(); } };
   $$(".seg-b").forEach(b => b.onclick = () => { settings.speed = b.dataset.speed; saveSettings(); viewProfile(); });
   $("#showWelcome").onclick = () => { navPush({v: "welcome"}); viewWelcome(); };
   let armed = false; const reset = $("#reset");
