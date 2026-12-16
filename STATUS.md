@@ -80,7 +80,7 @@ JS sin frameworks ni build. Se publica sola en Cloudflare Workers al hacer push 
 - Probar con Playwright a 390×844 en claro y oscuro antes de subir.
 
 ## Precio: pago único (16 dic 2026, rama `pago-unico`)
-- Decidido por Bianca: **pago único, acceso para siempre**, sin suscripción. Tarjeta (Paddle) **US$ 39**; Argentina por transferencia **$ 45.000**, cadetes y pilotines **$ 25.000** con código.
+- Decidido por Bianca: **pago único, acceso para siempre**, sin suscripción. Tarjeta (Paddle) **US$ 39**; Argentina por transferencia **$ 50.000**, cadetes y pilotines **$ 25.000** con código.
 - `course.json`: `paddle.usd` (precio que se muestra), `paddle.price` (**hay que reemplazarlo por el price ID de pago único** de Paddle), `pesos.price` y `pesos.cadet` (precio fijo para cadetes; `discount` en % sigue andando si no está `cadet`).
 - `worker.js`: el webhook acepta `transaction.completed` sin `subscription_id` → `a.purchase` y `a.paid = true` para siempre. Las suscripciones viejas siguen con su lógica (no pierden acceso si además compraron). Confirmar un pago en pesos en /admin ahora da acceso sin vencimiento; en /admin el botón principal es "Dar acceso" (para siempre) y queda "Dar 1 año". El recordatorio de vencimiento (accesos viejos de un año) ahora dice que el curso se compra una vez.
 - App: precio visible en la pantalla de bienvenida, pantalla de compra y pago en pesos con textos de pago único. `/course`, `/terms` y `/refunds` actualizados (las suscripciones compradas antes del 16 dic siguen como se contrataron).

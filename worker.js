@@ -453,7 +453,7 @@ async function pesosConf(env, url) {
   if (!PESOS || Date.now() - PESOS_AT > 300e3) {
     try { PESOS = (await (await env.ASSETS.fetch(new Request(url.origin + "/course.json"))).json()).pesos; PESOS_AT = Date.now(); } catch (e) {}
   }
-  return PESOS || {price: 45000, cadet: 25000, alias: "english.on.board"};
+  return PESOS || {price: 50000, cadet: 25000, alias: "english.on.board"};
 }
 /* price with a cadet code: "cadet" (pesos) in course.json, or else "discount" (%) */
 const cadetPrice = p => p.cadet ? +p.cadet : Math.round(p.price * (100 - (p.discount || 0)) / 100);
