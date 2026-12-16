@@ -494,6 +494,15 @@ html.dark-page body{background:#0A1620}
 .w-skip{all:unset;cursor:pointer;align-self:center;margin-top:0;padding:8px 12px;font-size:15px;color:#C9D6DF;border-radius:8px}
 .w-skip:focus-visible{outline:3px solid #FF6B35}
 .w-meta{margin:0;text-align:center;color:var(--muted)}
+.w-why{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.w-why li{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.w-why b{color:#fff;font-size:15.5px}
+.w-why span{font-size:13.5px;line-height:1.35;color:var(--muted)}
+.w-author{border-left:3px solid #FF6B35;padding:2px 0 2px 12px}
+.w-author .mono{color:#FF9A70}
+.w-author p{margin:4px 0 0;font-size:15px;line-height:1.5;color:#D3DEE5}
+.w-kicker{color:#9DB6C6;margin-top:4px}
+.w-price a{color:#FF9A70}
 .w-price{margin:6px 0 0;text-align:center;font-size:14px;line-height:1.45;color:var(--muted)}
 .w-price b{color:#fff}
 .checkbar.w-bar{background:#0A1620;border-top-color:#22394A}

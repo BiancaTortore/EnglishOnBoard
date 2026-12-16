@@ -652,6 +652,14 @@ window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); instal
 window.addEventListener("appinstalled", () => { installEvt = null; $$(".install-card").forEach(c => c.remove()); syncProgress(false); });
 function installCardHTML(where){
   if (isStandalone()) return "";
+  if (where === "welcome") {
+    const h = `<div class="ic-head"><span class="ic-ico">${I.phone}</span><div><b>Instalá la app</b><small>Abrila desde la pantalla de inicio y usala sin señal.</small></div></div>`;
+    if (isIOS) return `<div class="panel install-card" data-where="${where}">${h}
+    <ol class="ic-steps"><li>Tocá <b>Compartir</b> ${I.share} abajo en Safari.</li><li>Elegí <b>Agregar a inicio</b> ${I.plusbox}.</li><li>Tocá <b>Agregar</b>.</li></ol></div>`;
+    if (installEvt) return `<div class="panel install-card" data-where="${where}">${h}<button class="cta ic-go">Instalar</button></div>`;
+    return `<div class="panel install-card" data-where="${where}">${h}
+    <ol class="ic-steps"><li>Abrí el menú del navegador <b>⋮</b>.</li><li>Elegí <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</li></ol></div>`;
+  }
   const head = `<div class="ic-head"><span class="ic-ico">${I.phone}</span><div><b>Install the app</b><small>Open it from your home screen, and use it without signal.</small></div></div>`;
   if (isIOS) return `<div class="panel install-card" data-where="${where}">${head}
     <ol class="ic-steps"><li>Tap <b>Share</b> ${I.share} at the bottom of Safari.</li><li>Choose <b>Add to Home Screen</b> ${I.plusbox}.</li><li>Tap <b>Add</b>.</li></ol></div>`;
@@ -1287,7 +1295,8 @@ function viewProfile(){
 }
 const viewSettings = viewProfile;
 const TAB_VIEWS = {home: viewHome, lessons: viewLessons, practice: viewPractice, logbook: viewLogbook, profile: viewProfile};
-function betaNoteHTML(){
+function betaNoteHTML(lang){
+  if (lang === "es") return `<div class="beta-note"><span class="mono">Ojo</span><p>English on Board es un curso de idioma: no está aprobado por la OMI y no da un certificado STCW. Al terminar recibís un certificado del curso que cualquiera puede verificar.</p></div>`;
   return `<div class="beta-note"><span class="mono">About</span><p>Module 1 is free. Modules 2 to 7, the final test and the certificate come with the full course.
     English on Board is a language course: it is not approved by the IMO and does not give an STCW certificate.</p></div>`;
 }
@@ -2146,30 +2155,34 @@ function viewWelcome(){
     <header class="w-hero">
       <img src="img/l01/hero.jpg" alt="" onerror="this.remove()">
       <div class="w-brand">${I.wheel}<span>English on Board</span></div>
-      <h1>Sail with Diego.<br>Learn the English on board.</h1>
+      <h1>El inglés que se habla<br>en el puente.</h1>
     </header>
     <div class="w-body">
-      <p class="w-lede">A 14-day voyage on the LNG carrier <b>Horizon</b>, from Houston to Marseille. Every lesson is one moment of Diego's first ship.</p>
-      <p class="w-es">El inglés que se escucha y se habla a bordo, en el primer viaje de Diego.</p>
-      <ol class="w-voyage" aria-label="Diego's voyage">
-        <li class="on"><span class="mono">Day 1 · Houston</span><p>Diego joins the ship, nervous. <q>Sorry, can you say that again?</q></p></li>
-        <li><span class="mono">Day 8 · Atlantic</span><p>Drills, watches on the bridge, reports on the radio.</p></li>
-        <li><span class="mono">Day 14 · Marseille</span><p>At the helm with the pilot. <q>Well done, cadet.</q></p></li>
+      <p class="w-lede">Para oficiales y cadetes de cubierta que quieren <b>entender y hacerse entender a bordo</b>: con el capitán, en la VHF y con el práctico.</p>
+      <ul class="w-why">
+        <li><b>Escuchás situaciones reales</b><span>órdenes, relevos de guardia, llamadas por radio con estática</span></li>
+        <li><b>Hablás en voz alta</b><span>el celular te escucha y te dice si se entendió</span></li>
+        <li><b>Sin señal, a bordo</b><span>se instala en el celular y funciona offline</span></li>
+      </ul>
+      <section class="w-author">
+        <span class="mono">Quién lo hizo</span>
+        <p>Soy Bianca Tortore, oficial de puente. Navego desde 2014 en buques con tripulaciones mixtas, donde todo se habla en inglés. Armé el curso con lo que a mí me sirvió a bordo, y con lo que aprendí estudiando idiomas sobre qué funciona para aprender.</p>
+      </section>
+      <span class="mono w-kicker">El viaje de Diego · Houston → Marsella</span>
+      <ol class="w-voyage" aria-label="El viaje de Diego">
+        <li class="on"><span class="mono">Día 1 · Houston</span><p>Diego embarca, nervioso. <q>Sorry, can you say that again?</q></p></li>
+        <li><span class="mono">Día 8 · Atlántico</span><p>Zafarranchos, guardias en el puente, reportes por radio.</p></li>
+        <li><span class="mono">Día 14 · Marsella</span><p>Al timón con el práctico. <q>Well done, cadet.</q></p></li>
       </ol>
-      <div class="w-skills">
-        <div><b>Listen</b><span>crew, Captain, VHF</span></div>
-        <div><b>Speak</b><span>the phone checks you</span></div>
-        <div><b>Read</b><span>logs and lists</span></div>
-      </div>
-      <button class="w-skip" id="wSkip">Already started? Go to the lessons</button>
-      <p class="w-meta mono">Module 1 free · ${allLessons().length} lessons in ${COURSE.modules.length} modules · works offline</p>
-      <p class="w-price">Curso completo: <b>US$ ${USD()}</b> pago único${PESOS() ? ` · en Argentina <b>$ ${ars(PESOS().price)}</b> (cadetes y pilotines $ ${ars(cadetARS())})` : ""} · para siempre</p>
-      ${betaNoteHTML()}
+      <button class="w-skip" id="wSkip">¿Ya empezaste? Ir a las lecciones</button>
+      <p class="w-meta mono">Módulo 1 gratis · ${allLessons().length} lecciones en ${COURSE.modules.length} módulos · sin señal</p>
+      <p class="w-price">Curso completo: <b>US$ ${USD()}</b> pago único${PESOS() ? ` · en Argentina <b>$ ${ars(PESOS().price)}</b> (cadetes y pilotines $ ${ars(cadetARS())})` : ""} · para siempre · <a href="/course">temario y precios</a></p>
+      ${betaNoteHTML("es")}
       ${installCardHTML("welcome")}
     </div>
   </div>`;
   wireInstall();
-  setBar(`<button class="cta w-go" id="wStart">${I.play}<span>Start Lesson 1</span></button>`, "w-bar");
+  setBar(`<button class="cta w-go" id="wStart">${I.play}<span>Empezar gratis</span></button>`, "w-bar");
   $("#wStart").onclick = () => { markWelcomeSeen(); goHome(() => openLessonNav(1)); };
   $("#wSkip").onclick = () => { markWelcomeSeen(); goHome(); };
   window.scrollTo(0, 0);
