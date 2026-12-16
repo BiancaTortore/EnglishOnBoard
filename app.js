@@ -451,7 +451,7 @@ function accountCardHTML(){
     <div class="prow"><span class="pcard-ico">${u.access ? I.check : I.lock}</span><div class="pt"><b>${u.access ? "Full course" : "Free plan"}</b><small>${plan}</small></div></div>
     <div class="prow prow-btns">${btns}</div>
   </section>
-  ${u.access ? "" : `<button class="pcard pcard-buy" data-buy><span class="pcard-ico">${I.lock}</span><span><b>Unlock the full course</b><small>Modules 2–7, final test and certificate · US$ 39 a year</small></span>${I.chev}</button>`}`;
+  ${u.access ? "" : `<button class="pcard pcard-buy" data-buy><span class="pcard-ico">${I.lock}</span><span><b>Unlock the full course</b><small>Modules 2–7, final test and certificate · ${priceLine()}</small></span>${I.chev}</button>`}`;
 }
 function wireAccount(){
   const i = $("#accIn"); if (i) i.onclick = () => signInNav(0);
@@ -472,16 +472,19 @@ function wireAccount(){
 }
 
 /* ---------- the full course (Paddle) ----------
-   A yearly subscription sold by Paddle (merchant of record). The app opens Paddle's checkout with the account e-mail
-   in custom_data; Paddle tells the server (/api/paddle), the account gets the access, and the app reloads to open
-   Modules 2–7. Settings in course.json → "paddle": {"env", "token", "price"}. */
+   A one-time purchase, access for ever (since 16 Dec 2026; before it was a yearly subscription, still shown in Profile
+   for the people who have one). Sold by Paddle (merchant of record). The app opens Paddle's checkout with the account
+   e-mail in custom_data; Paddle tells the server (/api/paddle), the account gets the access, and the app reloads to open
+   Modules 2–7. Settings in course.json → "paddle": {"env", "token", "price", "usd"}. */
 const PAD = () => COURSE && COURSE.paddle;
+const USD = () => (PAD() && PAD().usd) || 39;
+const priceLine = () => `US$ ${USD()} once, yours for ever`;
 const SALE = () => ACC() && !!(PAD() && PAD().token && PAD().price);
 const hasFull = () => !!(session && session.user && session.user.access);
 function buyRow(m){
   return `<li class="lrow test ready buy"><button class="lrow-btn" data-buy>
       <span class="lrow-num">${I.lock}</span>
-      <span class="lrow-body"><span class="lrow-title">Unlock the full course</span><span class="lrow-meta">Modules 2–7, final test and certificate · US$ 39 a year</span></span>
+      <span class="lrow-body"><span class="lrow-title">Unlock the full course</span><span class="lrow-meta">Modules 2–7, final test and certificate · ${priceLine()}</span></span>
       <span class="lrow-end">${I.chev}</span></button></li>`;
 }
 function buyNav(){
@@ -511,17 +514,17 @@ function viewBuy(){
     <h2 class="prompt" style="font-size:34px">Unlock Modules 2 to 7</h2>
     <p class="sub" style="margin-top:-8px">El curso completo: ${COURSE.modules.filter(m => m.paid).reduce((n, m) => n + m.lessons.length, 0) || "todas las"} lecciones más, los tests, el examen final y el certificado.</p>
     <section class="panel">
-      <p class="price-big">US$ 39 <span class="sub">per year</span></p>
+      <p class="price-big">US$ ${USD()} <span class="sub">one payment · pago único</span></p>
       <ul class="buy-list">
         <li>Modules 2–7: watch, cargo, port State control, emergencies, radio, the pilot</li>
         <li>Module tests, final test and a certificate anybody can check</li>
         <li>Works without signal, saved in your account</li>
-        <li>Renews every year. Cancel any time in Profile · Se renueva cada año, cancelás cuando quieras</li>
+        <li>Pay once, yours for ever. No subscription · Pagás una vez y es tuyo para siempre, sin suscripción</li>
       </ul>
     </section>
-    ${PESOS() ? `<button class="pcard pesos-card" id="bPesos"><span class="pcard-ico">$</span><span><b>¿Estás en Argentina? Pagá en pesos</b><small>${(session.user || {}).pesosPending ? "Tu transferencia está por confirmarse" : `Transferencia por Mercado Pago · $ ${ars(PESOS().price)} · 50% para cadetes y pilotines con código`}</small></span>${I.chev}</button>` : ""}
-    <label class="consent"><input type="checkbox" id="bOk"><span>I want the access to start now, and I understand that because of this I lose my right of withdrawal and the payment is not refundable. The subscription renews every year until I cancel it. ·
-      <i>Quiero que el acceso empiece ahora y entiendo que por eso pierdo el derecho de desistimiento y no hay reembolso. La suscripción se renueva cada año hasta que la cancele.</i></span></label>
+    ${PESOS() ? `<button class="pcard pesos-card" id="bPesos"><span class="pcard-ico">$</span><span><b>¿Estás en Argentina? Pagá en pesos</b><small>${(session.user || {}).pesosPending ? "Tu transferencia está por confirmarse" : `Transferencia por Mercado Pago · $ ${ars(PESOS().price)} · cadetes y pilotines $ ${ars(cadetARS())} con código`}</small></span>${I.chev}</button>` : ""}
+    <label class="consent"><input type="checkbox" id="bOk"><span>I want the access to start now, and I understand that because of this I lose my right of withdrawal and the payment is not refundable. ·
+      <i>Quiero que el acceso empiece ahora y entiendo que por eso pierdo el derecho de desistimiento y no hay reembolso.</i></span></label>
     <p class="note">Payment by Paddle, our reseller. <a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/refunds" target="_blank" rel="noopener">Refunds</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · <a href="/impressum" target="_blank" rel="noopener">Impressum</a></p>
     <p class="sub err" id="bErr" hidden></p>
 </div>`;
@@ -546,6 +549,7 @@ function viewBuy(){
 }
 /* ---------- pay in pesos: transfer to the Mercado Pago alias, then the author confirms it in /admin ---------- */
 const PESOS = () => COURSE.pesos || null;
+const cadetARS = () => { const P = PESOS() || {}; return P.cadet ? +P.cadet : Math.round(P.price * (100 - (P.discount || 0)) / 100); };
 const ars = n => Number(n).toLocaleString("es-AR");
 function viewPesos(){
   stopAll(); clearBar(); clearTabs();
@@ -563,9 +567,9 @@ function viewPesos(){
     <button class="back-link" id="pBack">${I.back} Volver</button>
     <span class="mono kicker">Pago en pesos · solo desde Argentina</span>
     <h2 class="prompt" style="font-size:30px">Transferencia por Mercado Pago</h2>
-    <p class="sub" style="margin-top:-8px">Un año de curso completo: Módulos 2 a 7, tests, examen final y certificado. No se renueva solo.</p>
+    <p class="sub" style="margin-top:-8px">El curso completo para siempre: Módulos 2 a 7, tests, examen final y certificado. Pagás una sola vez.</p>
     <section class="panel">
-      <label class="lbl" for="pCode">¿Sos cadete o pilotín? Poné tu código (50% de descuento)</label>
+      <label class="lbl" for="pCode">¿Sos cadete o pilotín? Poné tu código y pagás $ ${ars(cadetARS())}</label>
       <div class="code-row"><input class="field" id="pCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CADETE-XXXX"><button class="chip-btn" id="pApply">Aplicar</button></div>
       <p class="sub" id="pCodeMsg" aria-live="polite"></p>
       <p class="note">Si no tenés código, pedilo por mensaje directo en Instagram: <b>@englishonboard.es</b></p>
@@ -583,7 +587,7 @@ function viewPesos(){
       <label class="lbl" for="pOp">Número de operación (opcional)</label>
       <input class="field" id="pOp" inputmode="numeric" autocomplete="off" maxlength="40">
     </section>
-    <label class="consent"><input type="checkbox" id="pOk"><span>Quiero que el acceso empiece apenas se confirme la transferencia y entiendo que por eso no hay reembolso. El acceso dura un año.</span></label>
+    <label class="consent"><input type="checkbox" id="pOk"><span>Quiero que el acceso empiece apenas se confirme la transferencia y entiendo que por eso no hay reembolso. El acceso es para siempre.</span></label>
     <p class="sub err" id="pErr" hidden></p></div>`;
   setBar(`<button class="cta" id="go" disabled>Ya transferí</button>`);
   const ready = () => { $("#go").disabled = !($("#pOk").checked && $("#pPayer").value.trim()); };
@@ -598,7 +602,7 @@ function viewPesos(){
       const j = await api("/api/pesos/code", {token: session.token, code: v});
       code = j.code; amount = j.amount;
       $("#pAmount").innerHTML = `$ ${ars(amount)} <span class="sub" style="text-decoration:line-through">$ ${ars(P.price)}</span>`;
-      msg.textContent = "Código aplicado: 50% de descuento."; msg.className = "sub ok";
+      msg.textContent = "Código aplicado: precio para cadetes y pilotines."; msg.className = "sub ok";
     } catch (e) {
       code = ""; amount = P.price; $("#pAmount").textContent = `$ ${ars(amount)}`; msg.className = "sub err";
       msg.textContent = e.code === "used" ? "Ese código ya se usó." : e.code === "unknown" ? "Ese código no existe. Revisalo." : "No se pudo comprobar. Probá de nuevo.";
@@ -2159,6 +2163,7 @@ function viewWelcome(){
       </div>
       <button class="w-skip" id="wSkip">Already started? Go to the lessons</button>
       <p class="w-meta mono">Module 1 free · ${allLessons().length} lessons in ${COURSE.modules.length} modules · works offline</p>
+      <p class="w-price">Curso completo: <b>US$ ${USD()}</b> pago único${PESOS() ? ` · en Argentina <b>$ ${ars(PESOS().price)}</b> (cadetes y pilotines $ ${ars(cadetARS())})` : ""} · para siempre</p>
       ${betaNoteHTML()}
       ${installCardHTML("welcome")}
     </div>

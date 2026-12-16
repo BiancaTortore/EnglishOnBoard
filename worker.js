@@ -17,7 +17,7 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), {status, heade
 const clip = (v, n) => String(v ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, n).trim();
 
 export default {
-  /* once a day (wrangler.jsonc "triggers"): remind the learners whose one-year access (pesos, given by hand) ends soon */
+  /* once a day (wrangler.jsonc "triggers"): remind the learners whose one-year access (old pesos payments, given by hand) ends soon */
   async scheduled(event, env, ctx) { ctx.waitUntil(remindExpiring(env)); },
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -312,10 +312,12 @@ function mergeProgress(a, b) {
   return out;
 }
 
-/* ---------- Paddle: payments and subscriptions ----------
-   Paddle calls /api/paddle for every change of a subscription (secret: PADDLE_WEBHOOK_SECRET). The account comes from
-   custom_data.account (the e-mail the app sent to the checkout). Access while the subscription is active, trialing or
-   past_due (Paddle retries the card); it ends when Paddle says "canceled" (at the end of the paid year). */
+/* ---------- Paddle: one-time purchase (since 16 Dec 2026) and the old yearly subscriptions ----------
+   Paddle calls /api/paddle (secret: PADDLE_WEBHOOK_SECRET). The account comes from custom_data.account (the e-mail the app
+   sent to the checkout).
+   · transaction.completed without a subscription = the one-time purchase: access for ever (a.purchase).
+   · subscription.* = the yearly subscriptions sold before: access while active, trialing or past_due; it ends when Paddle
+     says "canceled" (at the end of the paid year), unless the account also has a one-time purchase. */
 async function paddleHook(req, env) {
   if (!env.PADDLE_WEBHOOK_SECRET || !env.DATA) return json({error: "not configured"}, 503);
   const raw = await req.text();
@@ -330,7 +332,8 @@ async function paddleHook(req, env) {
   /* keep the last events for the admin panel (and to look into problems) */
   await env.DATA.put(`pe:${new Date().toISOString()}:${clip(ev.event_id, 40)}`, JSON.stringify({type, id: d.id, status: d.status,
     account: d.custom_data && d.custom_data.account, at: ev.occurred_at}), {expirationTtl: 90 * 86400});
-  if (!type.startsWith("subscription.")) return json({ok: true});
+  const oneTime = type === "transaction.completed" && !d.subscription_id;
+  if (!type.startsWith("subscription.") && !oneTime) return json({ok: true});
   const email = clip(d.custom_data && d.custom_data.account, 254).toLowerCase();
   if (!EMAIL_RE.test(email)) return json({ok: true, note: "no account in custom_data"});
   let uid = await env.DATA.get(`e:${email}`), a = uid && await kvJSON(env, `a:${uid}`);
@@ -338,14 +341,21 @@ async function paddleHook(req, env) {
     uid = rnd(12); a = {uid, email, created: new Date().toISOString(), progress: {}};
     await env.DATA.put(`e:${email}`, uid);
   }
-  /* events can arrive out of order: never let an older one overwrite a newer one */
   const at = String(d.updated_at || ev.occurred_at || "");
+  if (oneTime) {
+    a.purchase = a.purchase || {id: d.id, at, customer: d.customer_id || null};
+    a.paid = true; a.updated = new Date().toISOString();
+    await env.DATA.put(`a:${uid}`, JSON.stringify(a));
+    ACCESS.clear();
+    return json({ok: true});
+  }
+  /* events can arrive out of order: never let an older one overwrite a newer one */
   if (a.sub && a.sub.id === d.id && a.sub.at && at && at < a.sub.at) return json({ok: true, note: "older event"});
   const period = d.current_billing_period || {}, sch = d.scheduled_change || null, urls = d.management_urls || {};
   a.sub = {id: d.id, status: d.status, customer: d.customer_id, ends: period.ends_at || null,
     cancelAt: sch && sch.action === "cancel" ? sch.effective_at : null, cancelUrl: urls.cancel || null,
     updateUrl: urls.update_payment_method || null, at, first: (a.sub && a.sub.first) || d.started_at || d.created_at || at};
-  a.paid = ["active", "trialing", "past_due"].includes(d.status);
+  a.paid = !!a.purchase || ["active", "trialing", "past_due"].includes(d.status);
   a.updated = new Date().toISOString();
   await env.DATA.put(`a:${uid}`, JSON.stringify(a));
   ACCESS.clear();
@@ -437,20 +447,22 @@ async function ping(req, env) {
 /* ---------- pesos: transfer to the Mercado Pago alias, with an optional one-use code for cadets and pilotines ----------
    k:<CODE>  {code, note, created, used: {uid, email, at} | null}
    pp:<id>   {id, uid, email, amount, code, payer, op, at, status: pending | confirmed | rejected, done}
-   The author checks the transfer in Mercado Pago and confirms it in /admin: that gives one year of access. */
+   The author checks the transfer in Mercado Pago and confirms it in /admin: that gives access for ever (one year before 16 Dec 2026). */
 let PESOS = null, PESOS_AT = 0;
 async function pesosConf(env, url) {
   if (!PESOS || Date.now() - PESOS_AT > 300e3) {
     try { PESOS = (await (await env.ASSETS.fetch(new Request(url.origin + "/course.json"))).json()).pesos; PESOS_AT = Date.now(); } catch (e) {}
   }
-  return PESOS || {price: 60000, discount: 50, alias: "english.on.board"};
+  return PESOS || {price: 45000, cadet: 25000, alias: "english.on.board"};
 }
+/* price with a cadet code: "cadet" (pesos) in course.json, or else "discount" (%) */
+const cadetPrice = p => p.cadet ? +p.cadet : Math.round(p.price * (100 - (p.discount || 0)) / 100);
 const normCode = c => clip(c, 30).toUpperCase().replace(/[^A-Z0-9-]/g, "");
 async function pesosCode(b, env, url) {
   const code = normCode(b.code), k = code && await kvJSON(env, `k:${code}`), p = await pesosConf(env, url);
   if (!k) return json({error: "unknown"}, 404);
   if (k.used) return json({error: "used"}, 409);
-  return json({ok: true, code, amount: Math.round(p.price * (100 - p.discount) / 100)});
+  return json({ok: true, code, amount: cadetPrice(p)});
 }
 async function pesosClaim(b, env, url, acct, uid) {
   const p = await pesosConf(env, url), code = normCode(b.code), payer = clip(b.payer, 80), op = clip(b.op, 40);
@@ -462,7 +474,7 @@ async function pesosClaim(b, env, url, acct, uid) {
     if (k.used && k.used.uid !== uid) return json({error: "used"}, 409);
     k.used = {uid, email: acct.email, at: new Date().toISOString()};
     await env.DATA.put(`k:${code}`, JSON.stringify(k));
-    amount = Math.round(p.price * (100 - p.discount) / 100);
+    amount = cadetPrice(p);
   }
   const id = new Date().toISOString().slice(0, 10) + "-" + crypto.randomUUID().slice(0, 8);
   const r = {id, uid, email: acct.email, amount, code: code || "", payer, op, at: new Date().toISOString(), status: "pending"};
@@ -506,7 +518,7 @@ async function remindExpiring(env) {
         <p style="font:600 12px/1 monospace;letter-spacing:.08em;color:#D9480F">ENGLISH ON BOARD</p>
         <p>¡Hola!</p>
         <p>Tu acceso al curso completo de English on Board vence el <b>${end}</b>${stage === 3 ? " (en pocos días)" : ""}.</p>
-        <p>Si querés seguir un año más, entrá a la app, tocá <b>Unlock the full course</b> y elegí cómo pagar: con tarjeta o en pesos por transferencia.</p>
+        <p>Ahora el curso completo se compra <b>una sola vez y queda para siempre</b>. Si querés seguir, entrá a la app, tocá <b>Unlock the full course</b> y elegí cómo pagar: con tarjeta o en pesos por transferencia.</p>
         <p><a href="https://english.chartroomlab.com/" style="display:inline-block;background:#D9480F;color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:10px">Abrir English on Board</a></p>
         <p style="color:#566874">Tu avance, tu cuenta y tu certificado quedan guardados aunque no renueves. ¿Dudas? Respondé este mail.</p></div>`;
       try {
@@ -514,7 +526,7 @@ async function remindExpiring(env) {
           headers: {"authorization": `Bearer ${env.RESEND_KEY}`, "content-type": "application/json"},
           body: JSON.stringify({from: env.MAIL_FROM, to: [a.email], reply_to: "info@chartroomlab.com",
             subject: `Tu acceso a English on Board vence el ${end}`, html,
-            text: `Tu acceso al curso completo de English on Board vence el ${end}. Para seguir un año más, entrá a https://english.chartroomlab.com/ y tocá "Unlock the full course".`})});
+            text: `Tu acceso al curso completo de English on Board vence el ${end}. Ahora el curso se compra una sola vez y queda para siempre: entrá a https://english.chartroomlab.com/ y tocá "Unlock the full course".`})});
         if (!r2.ok) continue;
       } catch (e) { continue; }
       a.reminded = {...(a.reminded || {}), [stage]: a.accessUntil};
@@ -572,8 +584,7 @@ async function adminData(req, env) {
     if (b.action === "pesos_ok") {
       const a = await kvJSON(env, `a:${r.uid}`);
       if (!a) return json({error: "no account"}, 404);
-      const base = manualOk(a) && a.accessUntil ? Date.parse(a.accessUntil) : Date.now();
-      a.access = true; a.accessUntil = new Date(base + 365 * 864e5).toISOString(); delete a.pesos;
+      a.access = true; a.accessUntil = null; delete a.pesos;   /* one-time purchase: for ever */
       await env.DATA.put(`a:${r.uid}`, JSON.stringify(a)); ACCESS.clear();
       r.status = "confirmed";
     } else {
@@ -635,7 +646,7 @@ $("#f").onsubmit=async e=>{e.preventDefault();$("#msg").textContent="…";
   if(!r.ok){$("#msg").textContent=r.status===401?"PIN incorrecto":"Error "+r.status;return}
   DATA=await r.json();$("#f").hidden=true;draw()};
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-acc]");if(!b)return;b.disabled=true;
-  const r=await fetch("/api/admin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:$("#pin").value,action:"access",email:b.dataset.acc,value:b.dataset.v==="1"})});
+  const r=await fetch("/api/admin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:$("#pin").value,action:"access",email:b.dataset.acc,value:b.dataset.v==="1",forever:b.dataset.f==="1"})});
   if(!r.ok){b.disabled=false;alert("No se pudo");return}
   const j=await r.json(),a=DATA.accounts.list.find(x=>x.email===b.dataset.acc);a.access=j.access;a.given=j.access;a.accessUntil=j.accessUntil;draw()});
 const api=o=>fetch("/api/admin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(Object.assign({pin:$("#pin").value},o))});
@@ -658,10 +669,10 @@ document.addEventListener("click",async e=>{
 });
 const APPS={eob:"English on Board",blacklog:"BlackLog",certwatch:"CertWatch",onboarding:"Onboarding"};let TAB="eob";
 const dia=t=>new Date(t).toLocaleDateString("es-AR",{day:"numeric",month:"short",year:"numeric"});
-function accCell(a){const e=esc(a.email),bt=(v,t)=>'<button data-acc="'+e+'" data-v="'+v+'">'+t+'</button>';
+function accCell(a){const e=esc(a.email),bt=(v,t,f)=>'<button data-acc="'+e+'" data-v="'+v+'"'+(f?' data-f="1"':'')+'>'+t+'</button>';
   if(a.paid)return 'Pagó (Paddle)';
-  if(a.access)return (a.accessUntil?'Hasta '+dia(a.accessUntil):'Sin vencimiento')+'<br>'+bt(1,'+1 año')+' '+bt(0,'Quitar');
-  return (a.given&&a.accessUntil?'<span class="mu">Venció '+dia(a.accessUntil)+'</span><br>':'')+bt(1,'Dar 1 año')}
+  if(a.access)return (a.accessUntil?'Hasta '+dia(a.accessUntil)+'<br>'+bt(1,'Para siempre',1)+' ':'Sin vencimiento<br>')+bt(0,'Quitar');
+  return (a.given&&a.accessUntil?'<span class="mu">Venció '+dia(a.accessUntil)+'</span><br>':'')+bt(1,'Dar acceso',1)+' '+bt(1,'Dar 1 año')}
 function draw(){
   $("#out").innerHTML='<nav class="tabs">'+Object.entries(APPS).map(([k,v])=>'<button class="'+(k===TAB?"on":"")+'" data-tab="'+k+'">'+v+'</button>').join("")+'</nav><div id="pane"></div>';
   document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;draw()});
